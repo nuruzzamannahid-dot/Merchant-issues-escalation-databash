@@ -29,9 +29,22 @@ async function initDb() {
       solved INTEGER DEFAULT 0,
       issue_date TEXT NOT NULL,
       issue_time TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      responded_by TEXT,
+      responded_at TEXT
     )
   `);
+
+  // Safe migration for databases created before responded_by/responded_at existed.
+  // ALTER TABLE ADD COLUMN has no "IF NOT EXISTS" in SQLite, so we probe first.
+  const cols = await db.execute(`PRAGMA table_info(issues)`);
+  const colNames = cols.rows.map((r) => r.name);
+  if (!colNames.includes('responded_by')) {
+    await db.execute(`ALTER TABLE issues ADD COLUMN responded_by TEXT`);
+  }
+  if (!colNames.includes('responded_at')) {
+    await db.execute(`ALTER TABLE issues ADD COLUMN responded_at TEXT`);
+  }
 }
 
 // ==================== HELPERS ====================
@@ -59,6 +72,8 @@ function rowToIssue(row) {
     remarks: row.remarks || '',
     inProcess: !!row.in_process,
     solved: !!row.solved,
+    respondedBy: row.responded_by || null,
+    respondedAt: row.responded_at || null,
   };
 }
 
@@ -126,17 +141,24 @@ app.post('/api/issues', async (req, res) => {
 app.patch('/api/issues/:id/status', async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const { status } = req.body;
+    const { status, respondedBy } = req.body;
     if (!['Open', 'In Progress', 'Resolved'].includes(status)) {
       return res.status(400).json({ error: 'status must be Open, In Progress, or Resolved' });
     }
     const inProcess = status === 'In Progress' ? 1 : 0;
     const solved = status === 'Resolved' ? 1 : 0;
 
-    await db.execute({
-      sql: 'UPDATE issues SET in_process = ?, solved = ? WHERE id = ?',
-      args: [inProcess, solved, id],
-    });
+    if (respondedBy && respondedBy.trim()) {
+      await db.execute({
+        sql: 'UPDATE issues SET in_process = ?, solved = ?, responded_by = ?, responded_at = ? WHERE id = ?',
+        args: [inProcess, solved, respondedBy.trim(), nowParts().iso, id],
+      });
+    } else {
+      await db.execute({
+        sql: 'UPDATE issues SET in_process = ?, solved = ? WHERE id = ?',
+        args: [inProcess, solved, id],
+      });
+    }
 
     const row = await db.execute({ sql: 'SELECT * FROM issues WHERE id = ?', args: [id] });
     if (row.rows.length === 0) return res.status(404).json({ error: 'Issue not found' });
