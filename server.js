@@ -79,8 +79,16 @@ function rowToIssue(row) {
 
 function nowParts() {
   const now = new Date();
-  const date = now.toISOString().split('T')[0];
-  const time = now.toTimeString().split(' ')[0];
+  // Render runs the server clock in UTC, but issue_date/issue_time are
+  // treated everywhere downstream (dashboard "Submitted" column, ticket
+  // IDs, date-range filters, CSV exports) as Asia/Dhaka (UTC+6) local
+  // wall-clock values. Shift the epoch by +6h and read it back with the
+  // UTC getters to get correct Dhaka date/time regardless of the server's
+  // own timezone — same technique the dashboard's office-hours math uses.
+  const dhaka = new Date(now.getTime() + 6 * 60 * 60 * 1000);
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const date = `${dhaka.getUTCFullYear()}-${pad2(dhaka.getUTCMonth() + 1)}-${pad2(dhaka.getUTCDate())}`;
+  const time = `${pad2(dhaka.getUTCHours())}:${pad2(dhaka.getUTCMinutes())}:${pad2(dhaka.getUTCSeconds())}`;
   return { date, time, iso: now.toISOString() };
 }
 
